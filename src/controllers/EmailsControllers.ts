@@ -55,7 +55,9 @@ const sendEmailWithAWS = async (
     to: recipientEmail,
     subject,
     html: htmlData,
-    text: textData
+    text: textData,
+    // native base64 -> much cheaper than nodemailer's JS quoted-printable encoder
+    textEncoding: "base64"
   });
 
 const mockedResponse = (to: string): SESTransport.SentMessageInfo => ({
