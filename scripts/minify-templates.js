@@ -10,7 +10,8 @@ const options = {
   conservativeCollapse: true,
   // Leave Handlebars expressions untouched
   ignoreCustomFragments: [/\{\{[\s\S]*?\}\}/],
-  minifyCSS: true
+  // minified CSS breaks the dark mode styles in Outlook
+  minifyCSS: false
   // Comments are kept: Outlook relies on <!--[if mso]> conditional comments
 };
 
