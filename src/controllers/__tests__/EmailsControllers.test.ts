@@ -132,12 +132,15 @@ describe("mail controller", () => {
     });
 
     it("should return ok no mock", async () => {
-
-      const handler = sendMail(config, getMailTransporterMock());
+      const mailTransporterMock = getMailTransporterMock();
+      const handler = sendMail(config, mailTransporterMock);
 
       const responseErrorValidation = await handler(getReq("success","CLIENT_ECOMMERCE"));
 
       expect(responseErrorValidation.kind).toBe("IResponseSuccessJson");
+      expect(mailTransporterMock.sendMail).toHaveBeenCalledWith(
+        expect.objectContaining({ textEncoding: "base64" })
+      );
     });
 
     xit("should catch error and return none", async () => {
