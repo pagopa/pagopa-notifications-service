@@ -10,7 +10,7 @@ microservice-chart:
       header: true
       headerName: deployment
       headerValue: blue
-      weightPercent: 10
+      weightPercent: 50
     image:
       repository: pagopapcommonacr.azurecr.io/pagopanotificationsservice
       tag: "latest"
