@@ -33,6 +33,13 @@ parameters:
     values:
       - False
       - True
+  - name: "UAT_SKIP_BLUE_DEPLOYMENT"
+    displayName: "Skip blue/green UAT deployment strategy: activating this parameter no blue version will be created and the pipeline proceed building and deploy artifact green version"
+    type: boolean
+    default: True
+    values:
+      - False
+      - True
 resources:
   repositories:
     - repository: pagopaCommons
@@ -145,6 +152,80 @@ stages:
               FORCE_REPLACE_DOCKER_IMAGE: ${{ parameters.FORCE_REPLACE_DOCKER_IMAGE }}
           - template: azure-templates/chart-current-version.yml
         
+  - stage: "Deploy_UAT_Blue"
+    displayName: 'UAT blue deployment'
+    dependsOn: Build_release_candidate
+    condition:
+      and(
+      succeeded(),
+      eq(${{parameters.UAT_SKIP_BLUE_DEPLOYMENT}}, False)
+      )
+    variables:
+      green_app_version: $[ stageDependencies.Build_release_candidate.build.outputs['chart_current_version.appVersion'] ]
+    jobs:
+      - deployment: "Blue_deployment"
+        displayName: "Blue deployment"
+        pool:
+          name: pagopa-uat-linux
+        environment: 'UAT'
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                  displayName: "Checkout"
+                - task: Bash@3
+                  name: update_chart_version
+                  displayName: 'Setup helm microservice chart'
+                  inputs:
+                    targetType: "inline"
+                    script: |
+                      helm repo add microservice-chart https://pagopa.github.io/aks-microservice-chart-blueprint
+                      helm dep build helm
+                - template: azure-templates/helm-microservice-chart-deploy.yml
+                  parameters:
+                    DO_DEPLOY: true
+                    DO_BLUE_GREEN_DEPLOY: true
+                    ENV: 'UAT'
+                    KUBERNETES_SERVICE_CONN: $(UAT_KUBERNETES_SERVICE_CONN)
+                    NAMESPACE: ecommerce
+                    APP_NAME: $(K8S_IMAGE_REPOSITORY_NAME)-blue
+                    VALUE_FILE: "helm/values-uat.yaml"
+                    GREEN_VERSION: $(green_app_version)
+                    BLUE_VERSION: $(Build.SourceVersion)
+
+  - stage: "Bluegreen_WaitForApproval"
+    displayName: 'UAT green approval deployment'
+    dependsOn: Deploy_UAT_Blue
+    variables:
+      commitUrl: $[ stageDependencies.Build_release_candidate.build.outputs['chart_current_version.commitUrl'] ]
+    jobs:
+      - job: Bluegreen_WaitForApproval
+        displayName: Manual blue deploy approval
+        pool: server
+        timeoutInMinutes: 4320 # 3 days
+        steps:
+        - task: ManualValidation@0
+          timeoutInMinutes: 4320 # 3 days
+          inputs:
+            notifyUsers: $(APPROVE_TOUCHPOINT_MAIL)
+            instructions: "Please approve or reject UAT blue green promotions for $(commitUrl)"
+            onTimeout: 'reject'
+      - job: API_tests
+        displayName: API test for blue deploy approval
+        steps:
+          - script: |
+              yarn global add newman
+            displayName: 'newman installation'
+          - script: |
+              newman run tests/api-tests/notifications-service.api.tests.uat-beta.json --environment=tests/api-tests/uat-beta.env.json --env-var=NOTIFICATIONS_SERVICE_TESTING_API_KEY=$(NOTIFICATIONS_SERVICE_TESTING_API_KEY_UAT) --env-var=NOTIFICATIONS_SERVICE_TESTING_MAIL=$(NOTIFICATIONS_SERVICE_TESTING_MAIL_UAT) --env-var=NOTIFICATIONS_SERVICE_TESTING_SUBJECT=TEST_MAIL_UAT_BLUE --reporters cli,junit --reporter-junit-export Results/api-TEST.xml
+            displayName: "Run api test on blue app"
+            continueOnError: true 
+          - task: PublishTestResults@2
+            inputs:
+              testResultsFormat: 'JUnit'
+              testResultsFiles: '**/*-TEST.xml' 
+              searchFolder: '$(System.DefaultWorkingDirectory)'
   - stage: "Get_Release_Version"
     displayName: "Get the app version to deploy"
     dependsOn: Build_release_candidate
@@ -207,6 +288,16 @@ stages:
           runOnce:
             deploy:
               steps:
+                - ${{ if eq(parameters['UAT_SKIP_BLUE_DEPLOYMENT'], False) }}:
+                  # uninstall helm release used for blue instance
+                  - task: HelmDeploy@0
+                    displayName: Un-install UAT blue version
+                    continueOnError: false
+                    inputs:
+                      kubernetesServiceEndpoint: $(UAT_KUBERNETES_SERVICE_CONN)
+                      namespace: "ecommerce"
+                      command: uninstall
+                      arguments: $(K8S_IMAGE_REPOSITORY_NAME)-blue
                 - checkout: self
                   displayName: "Checkout"
                 - task: Bash@3
